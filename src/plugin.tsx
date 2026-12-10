@@ -30,6 +30,7 @@ import {
 } from "../shim/ui.js";
 import { notice, failure } from "./notice";
 import { dropOnTerminal, paintTerminal } from "./termdrop";
+import { keepSpot } from "./spot";
 import type { EditorView } from "@codemirror/view";
 import { monaco } from "../shim/monaco.js";
 import { listen } from "../shim/event.js";
@@ -285,7 +286,7 @@ function Row({ node, depth, root, openPath, expanded, drag, onToggle, onOpen, on
  * A tab you leave unmounts, and these came back empty; they come back from here instead, for the
  * same vault. Module-level, like the Notes plugin's: view state for this session, not for disk.
  */
-const kept = { root: "", tabs: [] as Tab[], openPath: null as string | null, expanded: new Set<string>() };
+const kept = { root: "", tabs: [] as Tab[], openPath: null as string | null, expanded: new Set<string>(), filter: "" };
 
 export default function Vault() {
   const [root, setRoot] = useState("");
@@ -324,7 +325,8 @@ export default function Vault() {
     }));
   }, [openPath]);
 
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(() => kept.filter);
+  useEffect(() => { kept.filter = filter; }, [filter]);
   const [backlinks, setBacklinks] = useState<{ note: Note; line: string }[] | null>(null);
 
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuEntry[] } | null>(null);
@@ -353,6 +355,8 @@ export default function Vault() {
   // rewriting the string around it — which is what keeps one Ctrl+Z undoing one Bold.
   const [mdView, setMdView] = useState<EditorView | null>(null);
   const surface: TextSurface | null = useMemo(() => (mdView ? cmSurface(mdView) : null), [mdView]);
+  // Back where each note was left (spot.ts): one editor serves every note, so it follows openPath.
+  useEffect(() => (mdView && openPath ? keepSpot(mdView, openPath) : undefined), [mdView, openPath]);
 
   const [zoom, setZoom] = useState(loadZoom);
   const nudgeZoom = useCallback((d: number) => setZoom((z) => {
