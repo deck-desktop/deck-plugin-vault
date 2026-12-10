@@ -375,7 +375,7 @@ export default function Vault() {
     setRoot(r);
     // Another vault than the one kept: what was open belonged to that one.
     if (r !== kept.root) {
-      if (kept.root) { setTabs([]); setOpenPath(null); setExpanded(new Set()); kept.expanded = new Set(); }
+      if (kept.root) { setTabs([]); setOpenPath(null); setExpanded(new Set()); kept.expanded = new Set(); setFilter(""); }
       kept.root = r;
     }
     if (!r) { setLoading(false); return; }

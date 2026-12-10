@@ -2,7 +2,7 @@
 // top; it comes back where you were instead. The same as the Notes plugin's spot.ts.
 //
 // Kept as a place in the text, not a pixel offset: the line at the top of the view and how far into
-// it, and the cursor. Live Markdown draws images, tables, code blocks and maths at their real height
+// it, and the selection. Live Markdown draws images, tables, code blocks and maths at their real height
 // only once they render, and a long note is parsed in the background, so the lines above you keep
 // changing height for a moment after the note opens. The place is put back on every frame until it
 // holds, and again whenever the note's height changes, for a few seconds or until you scroll, click
@@ -11,14 +11,15 @@
 // the one you left.
 import type { EditorView } from "@codemirror/view";
 
-interface Spot { pos: number; offset: number; head: number }
+interface Spot { pos: number; offset: number; anchor: number; head: number }
 const spots = new Map<string, Spot>();
 
 /** The place at the top of the view: the line block there, and how far into it the view starts. */
 function placeOf(v: EditorView): Spot {
   const h = v.scrollDOM.getBoundingClientRect().top - v.documentTop;
   const block = v.lineBlockAtHeight(Math.max(0, h));
-  return { pos: block.from, offset: h - block.top, head: v.state.selection.main.head };
+  const { anchor, head } = v.state.selection.main;
+  return { pos: block.from, offset: h - block.top, anchor, head };
 }
 
 /** Scroll so that `s` is at the top again; true when it already was. */
@@ -37,7 +38,8 @@ function putBack(v: EditorView, s: Spot): boolean {
 export function keepSpot(v: EditorView, key: string): () => void {
   const saved = spots.get(key);
   let restoring = !!saved, raf = 0, still = 0;
-  if (saved && saved.head <= v.state.doc.length) v.dispatch({ selection: { anchor: saved.head } });
+  const len = v.state.doc.length;
+  if (saved && saved.head <= len && saved.anchor <= len) v.dispatch({ selection: { anchor: saved.anchor, head: saved.head } });
   // Put back on every frame until it has held for a few in a row; a later change of height starts
   // this again (below) for as long as the place is being restored.
   const tick = () => {
