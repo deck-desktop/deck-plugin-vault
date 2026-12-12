@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1 (2026-12-12)
+
+- A note comes back where it was left, with its whole selection, and the tree filter is kept; another vault starts unfiltered.
+
 ## 1.4.0 (2026-11-14)
 
 - Notes dropped on a Claude chat in Deck go into its message box, and the pane under a drag is

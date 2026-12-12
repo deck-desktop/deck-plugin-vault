@@ -4,7 +4,7 @@
   "description": "Browse and edit the Obsidian vault as live-preview markdown, with wikilinks and backlinks.",
   "icon": "NotebookText",
   "color": "#a78bfa",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "minDeck": "1.18.0",
   "permissions": [
     "files",
