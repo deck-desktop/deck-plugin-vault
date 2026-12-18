@@ -280,3 +280,39 @@ export function noteTitle(rel: string): string {
   const name = rel.slice(rel.lastIndexOf("/") + 1);
   return isNote(name) ? name.slice(0, -3) : name;
 }
+
+/**
+ * Notes to offer for a `[[` being typed.
+ *
+ * The target written into the document is the SHORTEST thing that resolves back to this note:
+ * its basename when that is unambiguous, and the full path only when two notes share a name.
+ * Writing the path every time would work and read badly.
+ */
+export function wikiOptions(notes: Note[], query: string): { target: string; label: string; detail?: string }[] {
+  const q = query.trim().toLowerCase();
+  const byName = new Map<string, number>();
+  for (const n of notes) {
+    const b = baseName(n.rel).toLowerCase();
+    byName.set(b, (byName.get(b) ?? 0) + 1);
+  }
+  return notes
+    .filter((n) => !q || n.rel.toLowerCase().includes(q))
+    // A name match sorts above a match somewhere in the path, then shortest path first.
+    .sort((a, b) => {
+      const an = baseName(a.rel).toLowerCase().startsWith(q) ? 0 : 1;
+      const bn = baseName(b.rel).toLowerCase().startsWith(q) ? 0 : 1;
+      if (an !== bn) return an - bn;
+      const d = a.rel.split("/").length - b.rel.split("/").length;
+      return d !== 0 ? d : a.rel.localeCompare(b.rel);
+    })
+    .slice(0, 50)
+    .map((n) => {
+      const name = baseName(n.rel);
+      const unique = (byName.get(name.toLowerCase()) ?? 0) <= 1;
+      return {
+        target: unique ? name : n.rel.replace(/\.md$/i, ""),
+        label: name,
+        detail: n.rel.slice(0, n.rel.lastIndexOf("/") + 1) || undefined,
+      };
+    });
+}

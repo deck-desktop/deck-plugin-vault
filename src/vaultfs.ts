@@ -1,7 +1,7 @@
 // The vault on disk: its folder (the vault-root config), listing a directory the way the tree shows it, and every
 // note in it. Shared by the PC tab (plugin.tsx) and the phone's view (mobile/), so both read the vault the same way.
-import { configRead, configWrite, pickFolder, fsList, type FsEntry } from "../shim/bridge.js";
-import { keepEntry, sortEntries, type Note } from "./vault";
+import { configRead, configWrite, pickFolder, fsList, fsSearch, type FsEntry } from "../shim/bridge.js";
+import { keepEntry, sortEntries, backlinkQuery, linksTo, type Note } from "./vault";
 
 export const norm = (p: string) => p.replace(/\\/g, "/");
 /** The folder holding a path. */
@@ -66,4 +66,31 @@ export async function chooseVault(): Promise<string> {
   const dir = await pickFolder().catch((e) => { console.warn("[vault] folder picker failed", e); return ""; });
   if (dir) await setVaultRoot(dir).catch((e) => console.warn("[vault] vault root save failed", e));
   return dir;
+}
+
+/**
+ * Every note linking to `path`, resolved rather than merely matching.
+ *
+ * One function for both the count in the status bar and the list it opens: the count IS the
+ * length of the list, and computing it two ways is how the two drift apart.
+ */
+export async function backlinksTo(root: string, path: string, notes: Note[]): Promise<{ note: Note; line: string }[]> {
+  const rel = relTo(root, path);
+  const target: Note = { path, rel };
+  const hits = await fsSearch(root, backlinkQuery(rel), {
+    caseSensitive: false, isRegex: false, wholeWord: false, includes: "*.md", excludes: "",
+  }).catch((e) => { console.warn("[vault] backlink search failed", e); return []; });
+
+  // fsSearch's query is a prefix, so every hit is re-checked by actually resolving its links —
+  // otherwise [[Meeting Notes]] would come back as a backlink of [[Meeting]].
+  const out: { note: Note; line: string }[] = [];
+  const seen = new Set<string>();
+  for (const h of hits as { path: string; line: number; text: string }[]) {
+    const r = relTo(root, h.path);
+    if (r === rel || seen.has(r)) continue; // a note linking to itself is not a backlink
+    if (!linksTo(h.text, target, notes, r)) continue;
+    seen.add(r);
+    out.push({ note: { path: h.path, rel: r }, line: h.text.trim() });
+  }
+  return out;
 }

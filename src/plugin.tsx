@@ -19,7 +19,7 @@ import {
   Music, Video, FileCode2, FileQuestion, Eye, Copy, PanelLeft,
 } from "lucide-react";
 import {
-  fsRead, fsWrite, fsSearch, convertFileSrc, fsReveal,
+  fsRead, fsWrite, convertFileSrc, fsReveal,
   fsCreateFile, fsCreateDir, fsRename, fsDelete, fsMove,
   type FsEntry,
 } from "../shim/bridge.js";
@@ -35,11 +35,12 @@ import type { EditorView } from "@codemirror/view";
 import { monaco } from "../shim/monaco.js";
 import { listen } from "../shim/event.js";
 import {
-  resolveLink, backlinkQuery, linksTo, noteTitle, baseName,
+  resolveLink, noteTitle,
   viewerFor, isNote, nameError, isInside, extOf,
   type Note, type Viewer,
+  wikiOptions as wikiOptionsFor,
 } from "./vault";
-import { norm, dirOf, relTo, listDir, walkNotes, getVaultRoot, chooseVault } from "./vaultfs";
+import { norm, dirOf, relTo, listDir, walkNotes, getVaultRoot, chooseVault, backlinksTo } from "./vaultfs";
 
 /** One directory in the tree. `children` is null until the folder is first expanded. */
 interface Dir {
@@ -703,41 +704,8 @@ export default function Vault() {
 
   const openRel = openPath && root ? relTo(root, openPath) : "";
 
-  /**
-   * Notes to offer for a `[[` being typed.
-   *
-   * The target written into the document is the SHORTEST thing that resolves back to this note:
-   * its basename when that is unambiguous, and the full path only when two notes share a name.
-   * Writing the path every time would work and read badly.
-   */
-  const wikiOptions = useCallback((query: string) => {
-    const q = query.trim().toLowerCase();
-    const byName = new Map<string, number>();
-    for (const n of notes) {
-      const b = baseName(n.rel).toLowerCase();
-      byName.set(b, (byName.get(b) ?? 0) + 1);
-    }
-    return notes
-      .filter((n) => !q || n.rel.toLowerCase().includes(q))
-      // A name match sorts above a match somewhere in the path, then shortest path first.
-      .sort((a, b) => {
-        const an = baseName(a.rel).toLowerCase().startsWith(q) ? 0 : 1;
-        const bn = baseName(b.rel).toLowerCase().startsWith(q) ? 0 : 1;
-        if (an !== bn) return an - bn;
-        const d = a.rel.split("/").length - b.rel.split("/").length;
-        return d !== 0 ? d : a.rel.localeCompare(b.rel);
-      })
-      .slice(0, 50)
-      .map((n) => {
-        const name = baseName(n.rel);
-        const unique = (byName.get(name.toLowerCase()) ?? 0) <= 1;
-        return {
-          target: unique ? name : n.rel.replace(/\.md$/i, ""),
-          label: name,
-          detail: n.rel.slice(0, n.rel.lastIndexOf("/") + 1) || undefined,
-        };
-      });
-  }, [notes]);
+  // Notes to offer for a `[[` being typed (vault.ts).
+  const wikiOptions = useCallback((query: string) => wikiOptionsFor(notes, query), [notes]);
 
   /**
    * Where an `![[file.png]]` embed's file lives.
@@ -793,32 +761,8 @@ export default function Vault() {
   }, [openPath, root, notes]);
 
   /** Find every note linking to the open one. */
-  /**
-   * Every note linking to `path`, resolved rather than merely matching.
-   *
-   * One function for both the count in the status bar and the list it opens: the count IS the
-   * length of the list, and computing it two ways is how the two drift apart.
-   */
-  const backlinksFor = useCallback(async (path: string): Promise<{ note: Note; line: string }[]> => {
-    const rel = relTo(root, path);
-    const target: Note = { path, rel };
-    const hits = await fsSearch(root, backlinkQuery(rel), {
-      caseSensitive: false, isRegex: false, wholeWord: false, includes: "*.md", excludes: "",
-    }).catch((e) => { console.warn("[vault] backlink search failed", e); return []; });
-
-    // fsSearch's query is a prefix, so every hit is re-checked by actually resolving its links —
-    // otherwise [[Meeting Notes]] would come back as a backlink of [[Meeting]].
-    const out: { note: Note; line: string }[] = [];
-    const seen = new Set<string>();
-    for (const h of hits as { path: string; line: number; text: string }[]) {
-      const r = relTo(root, h.path);
-      if (r === rel || seen.has(r)) continue; // a note linking to itself is not a backlink
-      if (!linksTo(h.text, target, notes, r)) continue;
-      seen.add(r);
-      out.push({ note: { path: h.path, rel: r }, line: h.text.trim() });
-    }
-    return out;
-  }, [root, notes]);
+  // Every note linking to a path, for the status bar count and the list it opens (vaultfs.ts).
+  const backlinksFor = useCallback((path: string) => backlinksTo(root, path, notes), [root, notes]);
 
   const findBacklinks = async () => {
     if (!openPath || !root) return;
