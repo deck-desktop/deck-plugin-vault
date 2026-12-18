@@ -1042,3 +1042,9 @@ export function Settings() {
     </Field>
   );
 }
+
+// A pane as well as a tab, so the + offers it, on the phone too.
+export const PaneView = Vault;
+
+// Its tab on Deck's phone app: the vault's folders, a search and a note to write in, drawn for a phone (mobile/Mobile.tsx).
+export { Mobile } from "./mobile/Mobile";
