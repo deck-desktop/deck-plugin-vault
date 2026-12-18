@@ -19,7 +19,7 @@ import {
   Music, Video, FileCode2, FileQuestion, Eye, Copy, PanelLeft,
 } from "lucide-react";
 import {
-  configRead, configWrite, pickFolder, fsList, fsRead, fsWrite, fsSearch, convertFileSrc, fsReveal,
+  fsRead, fsWrite, convertFileSrc, fsReveal,
   fsCreateFile, fsCreateDir, fsRename, fsTrash, fsMove,
   type FsEntry,
 } from "../shim/bridge.js";
@@ -35,10 +35,12 @@ import type { EditorView } from "@codemirror/view";
 import { monaco } from "../shim/monaco.js";
 import { listen } from "../shim/event.js";
 import {
-  resolveLink, backlinkQuery, linksTo, keepEntry, sortEntries, noteTitle, baseName,
+  resolveLink, noteTitle,
   viewerFor, isNote, nameError, isInside, extOf,
   type Note, type Viewer,
+  wikiOptions as wikiOptionsFor,
 } from "./vault";
+import { norm, dirOf, relTo, listDir, walkNotes, getVaultRoot, chooseVault, backlinksTo } from "./vaultfs";
 
 /** One directory in the tree. `children` is null until the folder is first expanded. */
 interface Dir {
@@ -72,57 +74,6 @@ const loadZoom = () => {
 };
 
 /** Forward slashes, so a path compares the same whichever API produced it. */
-const norm = (p: string) => p.replace(/\\/g, "/");
-/** The folder holding a path. */
-const dirOf = (p: string) => norm(p).slice(0, norm(p).lastIndexOf("/"));
-
-/** A path relative to the vault root, which is what a wikilink names. */
-function relTo(root: string, path: string): string {
-  const r = norm(root).replace(/\/$/, "");
-  const p = norm(path);
-  return p.toLowerCase().startsWith(r.toLowerCase() + "/") ? p.slice(r.length + 1) : p;
-}
-
-/** List one directory, filtered and sorted the way the tree wants it. */
-async function listDir(dir: string): Promise<FsEntry[]> {
-  const raw = await fsList(dir).catch((e) => { console.warn("[vault] folder list failed", e); return [] as FsEntry[]; });
-  const kept = raw.filter((e) => keepEntry(e.name, e.dir));
-  // sortEntries is written against `isDir` so it can be checked without Deck's FsEntry type.
-  return sortEntries(kept.map((e) => ({ ...e, isDir: e.dir })));
-}
-
-/**
- * Every note in the vault, walked once.
- *
- * Needed in full because a wikilink is resolved by NAME, not by path — `[[Architecture]]` can
- * only be answered by knowing every note called that. Walked breadth-first with the directories
- * of each level listed concurrently: a vault is wide and shallow, so the depth is small and the
- * fan-out is what costs, and doing a level at a time turns hundreds of serial IPC calls into a
- * handful of rounds.
- *
- * ponytail: no caching between opens and no file watching. A vault of a few thousand notes walks
- * in well under a second, and the alternative is an index that goes stale the moment anything
- * else writes to the vault. Revisit if a vault ever gets big enough to feel it.
- */
-async function walkNotes(root: string): Promise<Note[]> {
-  const out: Note[] = [];
-  let level = [root];
-  // A hard depth cap rather than a visited-set: a symlink loop inside a vault would otherwise
-  // walk until it ran out of memory, and no real vault is twenty levels deep.
-  for (let depth = 0; depth < 20 && level.length; depth++) {
-    const listings = await Promise.all(level.map((d) => listDir(d)));
-    const next: string[] = [];
-    for (const entries of listings) {
-      for (const e of entries) {
-        if (e.dir) next.push(e.path);
-        else out.push({ path: e.path, rel: relTo(root, e.path) });
-      }
-    }
-    level = next;
-  }
-  return out;
-}
-
 /** The icon for a file, by what opening it would show. Lucide, not Deck's icon themes — those
  *  live behind core/icontheme, which uses Vite-only syntax a plugin cannot compile against. */
 function iconFor(name: string) {
@@ -753,41 +704,8 @@ export default function Vault() {
 
   const openRel = openPath && root ? relTo(root, openPath) : "";
 
-  /**
-   * Notes to offer for a `[[` being typed.
-   *
-   * The target written into the document is the SHORTEST thing that resolves back to this note:
-   * its basename when that is unambiguous, and the full path only when two notes share a name.
-   * Writing the path every time would work and read badly.
-   */
-  const wikiOptions = useCallback((query: string) => {
-    const q = query.trim().toLowerCase();
-    const byName = new Map<string, number>();
-    for (const n of notes) {
-      const b = baseName(n.rel).toLowerCase();
-      byName.set(b, (byName.get(b) ?? 0) + 1);
-    }
-    return notes
-      .filter((n) => !q || n.rel.toLowerCase().includes(q))
-      // A name match sorts above a match somewhere in the path, then shortest path first.
-      .sort((a, b) => {
-        const an = baseName(a.rel).toLowerCase().startsWith(q) ? 0 : 1;
-        const bn = baseName(b.rel).toLowerCase().startsWith(q) ? 0 : 1;
-        if (an !== bn) return an - bn;
-        const d = a.rel.split("/").length - b.rel.split("/").length;
-        return d !== 0 ? d : a.rel.localeCompare(b.rel);
-      })
-      .slice(0, 50)
-      .map((n) => {
-        const name = baseName(n.rel);
-        const unique = (byName.get(name.toLowerCase()) ?? 0) <= 1;
-        return {
-          target: unique ? name : n.rel.replace(/\.md$/i, ""),
-          label: name,
-          detail: n.rel.slice(0, n.rel.lastIndexOf("/") + 1) || undefined,
-        };
-      });
-  }, [notes]);
+  // Notes to offer for a `[[` being typed (vault.ts).
+  const wikiOptions = useCallback((query: string) => wikiOptionsFor(notes, query), [notes]);
 
   /**
    * Where an `![[file.png]]` embed's file lives.
@@ -843,32 +761,8 @@ export default function Vault() {
   }, [openPath, root, notes]);
 
   /** Find every note linking to the open one. */
-  /**
-   * Every note linking to `path`, resolved rather than merely matching.
-   *
-   * One function for both the count in the status bar and the list it opens: the count IS the
-   * length of the list, and computing it two ways is how the two drift apart.
-   */
-  const backlinksFor = useCallback(async (path: string): Promise<{ note: Note; line: string }[]> => {
-    const rel = relTo(root, path);
-    const target: Note = { path, rel };
-    const hits = await fsSearch(root, backlinkQuery(rel), {
-      caseSensitive: false, isRegex: false, wholeWord: false, includes: "*.md", excludes: "",
-    }).catch((e) => { console.warn("[vault] backlink search failed", e); return []; });
-
-    // fsSearch's query is a prefix, so every hit is re-checked by actually resolving its links —
-    // otherwise [[Meeting Notes]] would come back as a backlink of [[Meeting]].
-    const out: { note: Note; line: string }[] = [];
-    const seen = new Set<string>();
-    for (const h of hits as { path: string; line: number; text: string }[]) {
-      const r = relTo(root, h.path);
-      if (r === rel || seen.has(r)) continue; // a note linking to itself is not a backlink
-      if (!linksTo(h.text, target, notes, r)) continue;
-      seen.add(r);
-      out.push({ note: { path: h.path, rel: r }, line: h.text.trim() });
-    }
-    return out;
-  }, [root, notes]);
+  // Every note linking to a path, for the status bar count and the list it opens (vaultfs.ts).
+  const backlinksFor = useCallback((path: string) => backlinksTo(root, path, notes), [root, notes]);
 
   const findBacklinks = async () => {
     if (!openPath || !root) return;
@@ -1133,20 +1027,6 @@ export default function Vault() {
   );
 }
 
-/** The vault folder, "" when none is set. Its own config: a JSON string, `"C:\\Users\\me\\obsidian"`. */
-async function getVaultRoot(): Promise<string> {
-  const t = await configRead("vault-root");
-  try { return t.trim() ? String(JSON.parse(t)) : ""; } catch { return t.trim().replace(/^"|"$/g, ""); }
-}
-const setVaultRoot = (dir: string) => configWrite("vault-root", dir.trim() ? JSON.stringify(dir.trim()) : "");
-
-/** Pick the vault folder. The tab reloads on the change (config-changed). */
-async function chooseVault(): Promise<string> {
-  const dir = await pickFolder().catch((e) => { console.warn("[vault] folder picker failed", e); return ""; });
-  if (dir) await setVaultRoot(dir).catch((e) => console.warn("[vault] vault root save failed", e));
-  return dir;
-}
-
 /** Settings > Plugins > Vault: which folder the tab browses. */
 export function Settings() {
   const [root, setRoot] = useState("");
@@ -1162,3 +1042,9 @@ export function Settings() {
     </Field>
   );
 }
+
+// A pane as well as a tab, so the + offers it, on the phone too.
+export const PaneView = Vault;
+
+// Its tab on Deck's phone app: the vault's folders, a search and a note to write in, drawn for a phone (mobile/Mobile.tsx).
+export { Mobile } from "./mobile/Mobile";
