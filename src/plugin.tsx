@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import {
   configRead, configWrite, pickFolder, fsList, fsRead, fsWrite, fsSearch, convertFileSrc, fsReveal,
-  fsCreateFile, fsCreateDir, fsRename, fsDelete, fsMove,
+  fsCreateFile, fsCreateDir, fsRename, fsTrash, fsMove,
   type FsEntry,
 } from "../shim/bridge.js";
 import {
@@ -680,7 +680,7 @@ export default function Vault() {
       confirmLabel: "Delete",
       danger: true,
       onConfirm: () => void act(async () => {
-        await fsDelete(node.entry.path);
+        await fsTrash(node.entry.path);
         // Close every tab under what was deleted, not just the active one.
         const gone = norm(node.entry.path);
         setTabs((ts) => {
